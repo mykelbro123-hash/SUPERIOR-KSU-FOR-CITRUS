@@ -9,14 +9,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - name: Install Dependencies & Clang
-        run: sudo apt-get update && sudo apt-get install -y bc bison build-essential ccache clang curl flex git libelf-dev lld llvm libssl-dev python3 zip
+      - name: Install Dependencies & Toolchain
+        run: sudo apt-get update && sudo apt-get install -y bc bison build-essential ccache clang curl flex gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi git libelf-dev lld llvm libssl-dev python3 zip
       - name: Compile Kernel
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
-          make O=out vendor/chime-stock_defconfig
-          make -j$(nproc --all) O=out CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
+          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 vendor/chime-stock_defconfig
+          make -j$(nproc --all) O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
       - name: Pack AnyKernel3
         run: |
           gh repo clone osm0sis/AnyKernel3 AnyKernel3
