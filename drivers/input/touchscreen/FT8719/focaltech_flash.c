@@ -55,15 +55,15 @@ static struct proc_dir_entry *FTS_proc_tp_info_entry;
 * Global variable or extern global variabls/functions
 *****************************************************************************/
 u8 fw_file[] = {
-#include FTS_UPGRADE_FW_FILE
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
 u8 fw_file2[] = {
-#include FTS_UPGRADE_FW2_FILE
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
 u8 fw_file3[] = {
-#include FTS_UPGRADE_FW3_FILE
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
 struct upgrade_module module_list[] = {
