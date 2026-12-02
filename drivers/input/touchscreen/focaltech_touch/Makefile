@@ -11,3 +11,4 @@ obj-$(CONFIG_TOUCHSCREEN_FTS)	+=  focaltech_point_report_check.o
 obj-$(CONFIG_TOUCHSCREEN_FTS)	+=  focaltech_i2c.o
 obj-$(CONFIG_TOUCHSCREEN_FTS)	+=  focaltech_flash.o
 obj-$(CONFIG_TOUCHSCREEN_FTS)	+=  focaltech_flash/
+ccflags-y += -I$(srctree)/drivers/input/touchscreen/focaltech_touch/include

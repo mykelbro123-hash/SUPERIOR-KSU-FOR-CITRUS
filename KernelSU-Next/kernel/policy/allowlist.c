@@ -12,18 +12,24 @@
 #include <linux/printk.h>
 #include <linux/slab.h>
 #include <linux/types.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
 #include <linux/compiler_types.h>
+#endif
 #include <linux/hashtable.h>
 #include <linux/kref.h>
+#include <linux/namei.h>
+#include <linux/err.h>
 
 #include "klog.h" // IWYU pragma: keep
 #include "ksu.h"
+#include "compat/kernel_compat.h"
 #include "runtime/ksud_boot.h"
 #include "selinux/selinux.h"
 #include "policy/allowlist.h"
+#include "feature/shell_su_adb_only.h"
 #include "manager/manager_identity.h"
 #include "infra/su_mount_ns.h"
-#include "feature/shell_su_adb_only.h"
 
 #define FILE_MAGIC 0x7f4b5355 // ' KSU', u32
 #define FILE_FORMAT_VERSION 4 // u32
@@ -71,6 +77,18 @@ static u16 allow_list_count = 0;
 #define KERNEL_SU_ALLOWLIST "/data/adb/ksu/.allowlist"
 
 void ksu_persistent_allow_list(void);
+
+void ksu_show_allow_list(void)
+{
+    int i;
+    struct perm_data *p = NULL;
+    pr_info("ksu_show_allow_list\n");
+    rcu_read_lock();
+    hash_for_each_rcu (allow_list, i, p, list) {
+        pr_info("uid :%d, allow: %d\n", p->profile.curr_uid, p->profile.allow_su);
+    }
+    rcu_read_unlock();
+}
 
 struct app_profile *ksu_get_app_profile(uid_t uid)
 {
@@ -284,10 +302,10 @@ bool ksu_is_uid_granted_root(uid_t uid)
 
 bool __ksu_is_allow_uid_for_current(uid_t uid)
 {
-    if (unlikely(uid == SHELL_UID) && !ksu_shell_su_allowed_for_current()) {
-        return false;
-    }
-    return ksu_is_uid_granted_root(uid);
+	if (unlikely(uid == SHELL_UID) && !ksu_shell_su_allowed_for_current()) {
+		return false;
+	}
+	return ksu_is_uid_granted_root(uid);
 }
 
 bool ksu_uid_should_umount(uid_t uid)
@@ -389,6 +407,7 @@ bool ksu_get_allow_list(int *array, u16 length, u16 *out_length, u16 *out_total,
     int iter;
     rcu_read_lock();
     hash_for_each_rcu (allow_list, iter, p, list) {
+        // pr_info("get_allow_list uid: %d allow: %d\n", p->uid, p->allow);
         if (p->profile.allow_su == allow && !is_uid_manager(p->profile.curr_uid)) {
             if (j < length) {
                 array[j++] = p->profile.curr_uid;
@@ -408,6 +427,25 @@ bool ksu_get_allow_list(int *array, u16 length, u16 *out_length, u16 *out_total,
 }
 
 // TODO: move to kernel thread or work queue
+static void allowlist_discard_partial_file(const char *path_str)
+{
+	struct path path;
+
+	if (kern_path(path_str, LOOKUP_FOLLOW, &path))
+		return;
+
+	/*
+	 * d_parent is the only portable spelling here: dentry_parent() does
+	 * not exist on 4.14, and IS_ROOT() covers the self-referential root
+	 * so we never try to unlink "/".
+	 */
+	if (!d_is_dir(path.dentry) && !IS_ROOT(path.dentry) &&
+	    d_inode(path.dentry) && d_inode(path.dentry->d_parent))
+		vfs_unlink(d_inode(path.dentry->d_parent), path.dentry, NULL);
+
+	path_put(&path);
+}
+
 static void do_persistent_allow_list(struct callback_head *_cb)
 {
     u32 magic = FILE_MAGIC;
@@ -425,19 +463,37 @@ static void do_persistent_allow_list(struct callback_head *_cb)
     }
 
 	// store magic and version
-	if (kernel_write(fp, &magic, sizeof(magic), &off) != sizeof(magic)) {
+	if (ksu_kernel_write_compat(fp, &magic, sizeof(magic), &off) !=
+	    sizeof(magic)) {
 		pr_err("save_allow_list write magic failed.\n");
 		goto close_file;
 	}
 
-	if (kernel_write(fp, &version, sizeof(version), &off) != sizeof(version)) {
+	if (ksu_kernel_write_compat(fp, &version, sizeof(version), &off) !=
+	    sizeof(version)) {
 		pr_err("save_allow_list write version failed.\n");
 		goto close_file;
 	}
 
     mutex_lock(&allowlist_mutex);
     hash_for_each (allow_list, i, p, list) {
-        kernel_write(fp, &p->profile, sizeof(p->profile), &off);
+        pr_info("save allow list, name: %s uid :%d, allow: %d\n", p->profile.key, p->profile.curr_uid,
+                p->profile.allow_su);
+
+        /*
+         * The file was opened with O_TRUNC, so a short write (ENOSPC/EIO)
+         * leaves a still-magic-valid but truncated list that the next boot
+         * happily parses - silently dropping every profile after the failure
+         * point. Bail out and unlink instead of persisting a partial list.
+         */
+        if (ksu_kernel_write_compat(fp, &p->profile, sizeof(p->profile), &off) !=
+            sizeof(p->profile)) {
+            pr_err("save_allow_list write profile failed, list truncated\n");
+            mutex_unlock(&allowlist_mutex);
+            filp_close(fp, 0);
+            allowlist_discard_partial_file(KERNEL_SU_ALLOWLIST);
+            goto out;
+        }
     }
     mutex_unlock(&allowlist_mutex);
 
@@ -487,11 +543,11 @@ static void migrate_profile(u32 version, struct app_profile *profile)
         if (profile->allow_su) {
             domain = profile->rp_config.profile.selinux_domain;
             if (strncmp(domain, "u:r:su:s0", domain_len) == 0) {
-                strscpy_pad(domain, KSU_DEFAULT_SELINUX_DOMAIN, domain_len);
+                __strscpy_pad(domain, KSU_DEFAULT_SELINUX_DOMAIN, domain_len);
                 pr_info("migrated domain of profile: %s\n", profile->key);
             }
         }
-        fallthrough;
+        /* fall through */
     case 3:
         if (profile->allow_su) {
             profile->rp_config.profile.flags = FLAG_KSU_NO_NEW_PRIVS;
@@ -562,12 +618,14 @@ void ksu_load_allow_list()
 		pr_info("load_allow_uid, name: %s, uid: %d, allow: %d\n", profile.key, profile.curr_uid, profile.allow_su);
 		ksu_set_app_profile(&profile);
 	}
+	ksu_show_allow_list();
 	filp_close(fp, 0);
 	if (version < KSU_APP_PROFILE_VER)
 		ksu_persistent_allow_list();
 	return;
 
 exit:
+	ksu_show_allow_list();
 	filp_close(fp, 0);
 }
 
@@ -592,6 +650,7 @@ void ksu_prune_allowlist(bool (*is_uid_valid)(uid_t, char *, void *),
         bool is_preserved_uid = uid == KSU_APP_PROFILE_PRESERVE_UID || uid == WEBVIEW_ZYGOTE_UID;
         if (!is_preserved_uid && !is_uid_valid(uid, package, data)) {
             modified = true;
+            pr_info("prune uid: %d, package: %s\n", uid, package);
             hlist_del_rcu(&np->list);
             put_perm_data(np);
             --allow_list_count;

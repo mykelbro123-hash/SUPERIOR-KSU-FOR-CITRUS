@@ -18,3 +18,4 @@ obj-$(CONFIG_TOUCHSCREEN_FT8719)	+=  focaltech_flash.o
 
 obj-$(CONFIG_TOUCHSCREEN_FT8719)   +=  focaltech_spi.o
 ccflags-y += -I$(srctree)/drivers/input/touchscreen/FT8719
+ccflags-y += -I$(srctree)/drivers/input/touchscreen/FT8719/include
