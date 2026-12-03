@@ -10,7 +10,7 @@ jobs:
         with:
           fetch-depth: 1
       - name: Install Dependencies & Toolchain
-        run: sudo apt-get update && sudo apt-get install -y bc bison build-essential ccache clang curl flex gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi git libelf-dev lld llvm libssl-dev python3 zip
+        run: sudo apt-get update && sudo apt-get install -y bc bison build-essential ccache clang curl flex gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi git libelf-dev lld llvm libssl-dev python3 zip xxd
       - name: Compile Kernel
         run: |
           export ARCH=arm64
